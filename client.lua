@@ -7,7 +7,7 @@ local DRIVER = -1
 local shown = false
 local opened = false       -- the page exists
 local filters = { query = "", types = {}, scope = "all", sort = "new", page = 1 }
-local last                 -- the car spawned here last
+local last = {}            -- the vehicles spawned here last: the build's first
 local spawning = false
 
 local function send(kind, data)
@@ -42,22 +42,234 @@ local function keyText(key)
 end
 
 -- Model key -> label, from the Vehicles mod's names.lua (NAMES).
-local labels = {}
+local labels, types = {}, {}
 for _, row in ipairs(NAMES) do
-    labels[Hash.modelKey(row[1])] = row[2] or row[1]
+    local key = Hash.modelKey(row[1])
+    labels[key] = row[2] or row[1]
+    types[key] = row[4]
+end
+
+-- Where things are ---------------------------------------------------------------
+-- Orientations as unit quaternions { x, y, z, w }, world from entity. The game
+-- gives and takes rotations as { x = pitch, y = roll, z = yaw } in radians,
+-- order 2: roll first, then pitch, then yaw.
+
+local ORDER = 2
+
+local function qmul(a, b)
+    return {
+        a[4] * b[1] + a[1] * b[4] + a[2] * b[3] - a[3] * b[2],
+        a[4] * b[2] - a[1] * b[3] + a[2] * b[4] + a[3] * b[1],
+        a[4] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[4],
+        a[4] * b[4] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+    }
+end
+
+local function qconj(q)
+    return { -q[1], -q[2], -q[3], q[4] }
+end
+
+local function qnorm(q)
+    local n = math.sqrt(q[1] ^ 2 + q[2] ^ 2 + q[3] ^ 2 + q[4] ^ 2)
+    if n < 1e-6 or n ~= n then
+        return { 0, 0, 0, 1 }
+    end
+    return { q[1] / n, q[2] / n, q[3] / n, q[4] / n }
+end
+
+local function fromEuler(e)
+    local sp, cp = math.sin(e.x / 2), math.cos(e.x / 2)
+    local sr, cr = math.sin(e.y / 2), math.cos(e.y / 2)
+    local sy, cy = math.sin(e.z / 2), math.cos(e.z / 2)
+    return qnorm(qmul({ 0, 0, sy, cy }, qmul({ sp, 0, 0, cp }, { 0, sr, 0, cr })))
+end
+
+local function toEuler(q)
+    local x, y, z, w = table.unpack(qnorm(q))
+    local r01 = 2 * (x * y - z * w)
+    local r11 = 1 - 2 * (x * x + z * z)
+    local r20 = 2 * (x * z - y * w)
+    local r21 = 2 * (y * z + x * w)
+    local r22 = 1 - 2 * (x * x + y * y)
+    return { x = math.asin(math.max(-1, math.min(1, r21))), y = math.atan(-r20, r22), z = math.atan(-r01, r11) }
+end
+
+-- `v` turned by `q`.
+local function turn(q, v)
+    local p = qmul(qmul(q, { v[1], v[2], v[3], 0 }), qconj(q))
+    return { p[1], p[2], p[3] }
+end
+
+local function poseOf(e)
+    local at = ENTITY.GetEntityCoords(e, true)
+    return { pos = { at.x, at.y, at.z }, rot = fromEuler(ENTITY.GetEntityRotation(e, ORDER)) }
+end
+
+-- `child` in `parent`'s frame.
+local function relative(parent, child)
+    local back = qconj(parent.rot)
+    local d = { child.pos[1] - parent.pos[1], child.pos[2] - parent.pos[2], child.pos[3] - parent.pos[3] }
+    return { pos = turn(back, d), rot = qnorm(qmul(back, child.rot)) }
+end
+
+-- What is at `rel` in `parent`'s frame, in the world.
+local function compose(parent, rel)
+    local d = turn(parent.rot, rel.pos)
+    return {
+        pos = { parent.pos[1] + d[1], parent.pos[2] + d[2], parent.pos[3] + d[3] },
+        rot = qnorm(qmul(parent.rot, rel.rot)),
+    }
 end
 
 -- Trailers and what rides on them ---------------------------------------------
--- Left empty until attachment sync is done: a build then carries the trailer
--- the car tows and the vehicles strapped to it, and spawns them hitched.
+-- A rig is the car and everything that hangs on it, the car first and each
+-- after what it hangs on: { handle, key, on = index in the rig, link = "tow"
+-- or "fixed", rel = its pose in the frame of what it hangs on }. Core shares
+-- a rig the player drives whoever made it, and lets go of what a resource
+-- fixed when someone sits on it (N290, N297).
 
--- What `car` tows, and what rides on that: a list to save with the build.
-local function readAttached(car)
-    return {}
+local MOST_IN_RIG = 8     -- core's limit for one tree
+local DEEPEST = 3         -- trailers behind trailers
+local HOOK_EVERY = 700    -- ms between tries to hook a trailer on
+local HOOK_FOR = 12000    -- ms before giving up on it
+
+local function trailerOf(car)
+    local towing, trailer = VEHICLE.GetVehicleTrailerVehicle(car)
+    if towing and trailer ~= 0 and trailer ~= car then
+        return trailer
+    end
 end
 
--- Makes `attached` (as readAttached gave it) behind `car`.
-local function spawnAttached(car, attached)
+local function readRig(car)
+    local rig = { { handle = car, key = ENTITY.GetEntityModel(car), depth = 0 } }
+    local inRig = { [car] = true }
+    local function add(e, on, link)
+        if #rig >= MOST_IN_RIG or inRig[e] then
+            return false
+        end
+        local parent = rig[on]
+        rig[#rig + 1] = {
+            handle = e, key = ENTITY.GetEntityModel(e), on = on, link = link,
+            rel = relative(poseOf(parent.handle), poseOf(e)),
+            depth = parent.depth + 1,
+        }
+        inRig[e] = true
+        return true
+    end
+    -- The trailers, one behind another.
+    local front = 1
+    while rig[front].depth < DEEPEST do
+        local trailer = trailerOf(rig[front].handle)
+        if not trailer or not add(trailer, front, "tow") then
+            break
+        end
+        front = #rig
+    end
+    -- What is fixed on any of them: a bike on its slot, a car on a car trailer.
+    local onWhat = {}
+    for _, e in ipairs(Vehicles.nearby()) do
+        if not inRig[e] and ENTITY.DoesEntityExist(e) then
+            local to = ENTITY.GetEntityAttachedTo(e)
+            if to ~= 0 then
+                onWhat[to] = onWhat[to] or {}
+                table.insert(onWhat[to], e)
+            end
+        end
+    end
+    local i = 1
+    while i <= #rig do
+        if rig[i].depth < DEEPEST then
+            for _, e in ipairs(onWhat[rig[i].handle] or {}) do
+                add(e, i, "fixed")
+            end
+        end
+        i = i + 1
+    end
+    return rig
+end
+
+-- What to save of `rig`: the entries whose handles are in `keep`, each with
+-- what it hangs on, from the first kept one. Gives the first (the build's own
+-- model and parts) and the rest as the build's `attached`, or nil.
+local function chosen(rig, keep)
+    local first
+    for i, entry in ipairs(rig) do
+        if keep[entry.handle] and (i == 1 or entry.link == "tow") then
+            first = i
+            break
+        end
+    end
+    if not first then
+        return nil
+    end
+    local index = { [first] = 0 }   -- rig index -> index in attached, 0 the first
+    local attached = {}
+    for i = first + 1, #rig do
+        local e = rig[i]
+        if keep[e.handle] and index[e.on] then
+            local parts = {}
+            pcall(function() parts = Vehicles.parts(e.handle) end)
+            attached[#attached + 1] = {
+                model = keyText(e.key), parts = parts, on = index[e.on], link = e.link,
+                offset = e.rel.pos, rot = e.link == "fixed" and e.rel.rot or nil,
+            }
+            index[i] = #attached
+        end
+    end
+    return rig[first], attached
+end
+
+-- Makes `attached` (as the server keeps it) on `root`, spawned at `rootPose`.
+-- Returns the vehicles made, in order.
+local function spawnAttached(root, attached, fit)
+    local made = { [0] = root }
+    for i, a in ipairs(attached) do
+        local parent = made[a.on]
+        if not parent then
+            break
+        end
+        local key = math.tointeger(tonumber(a.model)) or error("not a model key")
+        local o = a.offset
+        local rel
+        if a.link == "tow" then
+            -- Straight behind, however crooked it was when saved: the hitch
+            -- would swing it into line anyway.
+            rel = { pos = { 0, -math.sqrt(o[1] ^ 2 + o[2] ^ 2), o[3] }, rot = { 0, 0, 0, 1 } }
+        else
+            rel = { pos = { o[1], o[2], o[3] + 0.5 }, rot = a.rot }
+        end
+        local at = compose(poseOf(parent), rel)
+        local e = Vehicles.spawn(key, { x = at.pos[1], y = at.pos[2], z = at.pos[3] }, toEuler(at.rot).z)
+        made[i] = e
+        pcall(fit, e, a.parts)
+        if a.link == "fixed" then
+            local r = toEuler(a.rot)
+            ENTITY.AttachEntityToEntity(e, parent, 0, { x = o[1], y = o[2], z = o[3] }, r,
+                false, false, false, false, ORDER)
+            ENTITY.SetEntityNoCollisionEntity(e, parent, false)
+            ENTITY.SetEntityNoCollisionEntity(parent, e, false)
+        end
+    end
+    -- Hooks the trailers on, front first, trying again until each holds.
+    for i, a in ipairs(attached) do
+        if a.link == "tow" and made[i] then
+            local truck, trailer = made[a.on], made[i]
+            local waited = 0
+            while trailerOf(truck) ~= trailer and waited < HOOK_FOR do
+                VEHICLE.AttachVehicleToTrailer(truck, trailer, 10.0)
+                Thread.sleep(HOOK_EVERY)
+                waited = waited + HOOK_EVERY
+            end
+            if trailerOf(truck) ~= trailer then
+                Log.warn("a trailer wouldn't hook on")
+            end
+        end
+    end
+    local list = {}
+    for i = 0, #attached do
+        list[#list + 1] = made[i]
+    end
+    return list
 end
 
 -- What the player drives, for the save bar ------------------------------------
@@ -70,7 +282,14 @@ local function here()
         end
         local key = ENTITY.GetEntityModel(car)
         local parts = Vehicles.parts(car)
-        return { inCar = true, model = keyText(key), label = labels[key], parts = #parts, attached = #readAttached(car) }
+        local rig = {}
+        for i, e in ipairs(readRig(car)) do
+            rig[i] = {
+                handle = e.handle, label = labels[e.key] or "A vehicle", type = types[e.key],
+                on = e.on, role = i == 1 and "drive" or e.link == "tow" and "trailer" or "cargo",
+            }
+        end
+        return { inCar = true, model = keyText(key), label = labels[key], parts = #parts, rig = rig }
     end)
     if not ok then
         Log.warn("reading the car: " .. tostring(info))
@@ -79,8 +298,17 @@ local function here()
     return info
 end
 
+-- What the save bar shows, and what it showed last as text, to send only
+-- when it changes.
+local shownHere
+
 local function refreshHere()
-    send("here", { here = here() })
+    local now = here()
+    local text = Json.encode(now)
+    if text ~= shownHere then
+        shownHere = text
+        send("here", { here = now })
+    end
 end
 
 -- The menu ----------------------------------------------------------------------
@@ -97,6 +325,7 @@ local function open()
     end
     shown = true
     send("shown", { shown = true })
+    shownHere = nil
     refreshHere()
     ask()
     UI.focus(true)
@@ -160,26 +389,40 @@ local function remove(car)
     return false
 end
 
--- Removes the car spawned here before, unless somebody else drives it.
+-- Someone other than the local player drives `car`.
+local function theirs(car)
+    local driver = VEHICLE.GetPedInVehicleSeat(car, DRIVER)
+    return driver ~= 0 and driver ~= me()
+end
+
+-- Removes what was spawned here before: the whole rig, unless somebody else
+-- drives its first vehicle (then it is theirs to keep), and of the rest
+-- whatever nobody else rides.
 local function removeLast(keep)
     local old = last
-    if not old or old == keep then
-        return
-    end
+    last = {}
     local ok, err = pcall(function()
-        if not ENTITY.DoesEntityExist(old) then
+        local root = old[1]
+        if not root or root == keep then
             return
         end
-        local driver = VEHICLE.GetPedInVehicleSeat(old, DRIVER)
-        if driver ~= 0 and driver ~= me() then
+        if ENTITY.DoesEntityExist(root) and theirs(root) then
             return
         end
-        if not remove(old) then
-            Log.warn("the game wouldn't delete the last car")
+        for i = #old, 1, -1 do
+            local e = old[i]
+            if ENTITY.DoesEntityExist(e) and not theirs(e) then
+                if ENTITY.IsEntityAttached(e) then
+                    ENTITY.DetachEntity(e, true, true)
+                end
+                if not remove(e) then
+                    Log.warn("the game wouldn't delete a vehicle spawned before")
+                end
+            end
         end
     end)
     if not ok then
-        Log.warn("removing the last car: " .. tostring(err))
+        Log.warn("removing the last build: " .. tostring(err))
     end
 end
 
@@ -227,11 +470,18 @@ Events.on("builds:spawn", function(_, build)
         return say("You are dead.", true)
     end
     spawning = true
+    local attached = build.attached or {}
     say(("Spawning %s."):format(build.name))
     local ok, car = pcall(function()
         local at = ENTITY.GetEntityCoords(ped, true)
         local heading = ENTITY.GetEntityHeading(ped)
+        -- Far enough ahead that what it tows ends up in front of the player.
         local ahead = driven() and 8.0 or 4.0
+        for _, a in ipairs(attached) do
+            if a.link == "tow" then
+                ahead = ahead + math.sqrt(a.offset[1] ^ 2 + a.offset[2] ^ 2)
+            end
+        end
         local pos = { x = at.x - ahead * math.sin(heading), y = at.y + ahead * math.cos(heading), z = at.z }
         local key = math.tointeger(tonumber(build.model)) or error("not a model key")
         return Vehicles.spawn(key, pos, heading)
@@ -241,10 +491,12 @@ Events.on("builds:spawn", function(_, build)
         Log.warn(("spawning %s (%s): %s"):format(build.name, build.model, tostring(car)))
         return say(("Couldn't spawn %s."):format(build.name), true)
     end
-    -- The player's own car stays where it was; only a build spawned here goes.
-    PED.SetPedIntoVehicle(me(), car, DRIVER)
+    -- A trailer set without its car stands there for someone to hook on.
+    if not build.towed then
+        PED.SetPedIntoVehicle(me(), car, DRIVER)
+    end
     removeLast(car)
-    last = car
+    last = { car }
 
     local fitted, err = 0, nil
     ok, err = pcall(function()
@@ -253,9 +505,19 @@ Events.on("builds:spawn", function(_, build)
     if not ok then
         Log.warn(("fitting %s: %s"):format(build.name, tostring(err)))
     end
-    pcall(spawnAttached, car, build.attached)
+    local setOk, made = true, nil
+    if #attached > 0 then
+        setOk, made = pcall(spawnAttached, car, attached, fit)
+        if setOk then
+            last = made
+        else
+            Log.warn(("spawning what %s tows: %s"):format(build.name, tostring(made)))
+        end
+    end
     spawning = false
-    if not ok then
+    if not setOk then
+        say(("Spawned %s, but not all it tows."):format(build.name), true)
+    elseif not ok then
         say(("Spawned %s, but its parts couldn't be fitted in this game."):format(build.name), true)
     elseif fitted < #build.parts then
         say(("Spawned %s. %d of its %d parts fitted."):format(build.name, fitted, #build.parts), true)
@@ -283,9 +545,22 @@ asks.save = function(data)
         return say("Get in the driver's seat of the car to save.", true)
     end
     local ok, err = pcall(function()
-        local parts = Vehicles.parts(car)
-        readAttached(car) -- nothing yet: see "Trailers" above
-        Net.toServer("builds:save", name, keyText(ENTITY.GetEntityModel(car)), parts)
+        local rig = readRig(car)
+        local keep = {}
+        if type(data.include) == "table" then
+            for _, h in ipairs(data.include) do
+                keep[math.tointeger(h) or 0] = true
+            end
+        else
+            for _, e in ipairs(rig) do
+                keep[e.handle] = true
+            end
+        end
+        local first, attached = chosen(rig, keep)
+        if not first then
+            return say("Pick at least one to save.", true)
+        end
+        Net.toServer("builds:save", name, keyText(first.key), Vehicles.parts(first.handle), attached, first.handle ~= car)
     end)
     if not ok then
         Log.warn("saving: " .. tostring(err))
@@ -314,17 +589,13 @@ Events.on("ui:message", function(_, data)
     end
 end)
 
--- The save bar follows the player in and out of cars while the menu is open.
+-- The save bar follows the player in and out of cars, and trailers and bikes
+-- on and off, while the menu is open.
 Thread.spawn(function()
-    local was
     while true do
         Thread.sleep(500)
         if shown then
-            local car = driven() or false
-            if car ~= was then
-                was = car
-                refreshHere()
-            end
+            refreshHere()
         end
     end
 end)

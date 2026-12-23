@@ -29,6 +29,7 @@ local function boot()
     env.Exports = { vehicles = { info = function(_, key)
         if key == "0x00000000000000AB" then return { label = "Banshee", brand = "Bravado", type = "sports" } end
         if key == "0x00000000000000CD" then return { label = "Sanchez", brand = "Maibatsu", type = "motorcycle" } end
+        if key == "0x00000000000000EE" then return { label = "Bike Trailer", type = "trailer" } end
         return false
     end } }
     -- Exports.x.f(args) in the real host passes ctx first; this fake mirrors the call as written
@@ -122,4 +123,53 @@ check(pg.total == 22, "builds survive a restart")
 for i = 21, 60 do fire("builds:save", 1, "Car " .. i, "0xab", { i }) end
 t, bad = told(fire("builds:save", 1, "One more", "0xab", { 999 }))
 check(bad and t:find("the most there can be"), "per-player limit")
+
+-- Trailer sets
+local SLOT = { 0.51, -0.89, 0.645 }
+local function bike(on) return { model = "0xcd", parts = { 7, 8 }, on = on, link = "fixed", offset = SLOT, rot = { 0, 0, 0, 1 } } end
+local trailer = { model = "0xEE", parts = { 1 }, on = 0, link = "tow", offset = { 0.1, -4.7, -0.2 } }
+local set = { trailer, bike(1), bike(1) }
+t, bad = told(fire("builds:save", 2, "Dirt run", "0xab", { 5 }, set, false))
+check(not bad, "a set saves")
+t, bad = told(fire("builds:save", 2, "Banshee alone", "0xab", { 5 }, {}, false))
+check(not bad, "the same car without its trailer is another build")
+t, bad = told(fire("builds:save", 2, "Again", "0xab", { 5 }, set, false))
+check(bad and t:find("saved this one already"), "the same set twice refused")
+local setId = pageOf(fire("builds:list", 2, { query = "dirt", types = {}, scope = "all" })).items[1].id
+check(store["build_" .. setId .. "_3"] and not store["build_" .. setId]:find("Sanchez"), "each attached vehicle in its own record")
+
+local function refused(attached, what)
+    local text, isBad = told(fire("builds:save", 2, "Bad " .. what, "0xab", { 6 }, attached, false))
+    check(isBad, what .. " refused")
+end
+refused({ trailer, bike(1), bike(1), bike(1), bike(1), bike(1), bike(1), bike(1) }, "eight on one")
+refused({ bike(1) }, "hanging on one that comes later")
+refused({ { model = "0xEE", parts = {}, on = 0, link = "tow", offset = { 0, -40, 0 } } }, "too far")
+refused({ { model = "0xEE", parts = {}, on = 0, link = "rope", offset = { 0, -4, 0 } } }, "an unknown link")
+refused({ { model = "0xcd", parts = {}, on = 0, link = "fixed", offset = SLOT } }, "fixed without a turn")
+refused({ { model = "0xEE", parts = {}, on = 0, link = "tow", offset = { 0, 0 / 0, 0 } } }, "not a number")
+local deep = {}
+for i = 1, 4 do deep[i] = { model = "0xEE", parts = { i }, on = i - 1, link = "tow", offset = { 0, -5, 0 } } end
+refused(deep, "four deep")
+
+pg = pageOf(fire("builds:list", 2, { query = "", types = { "set" }, scope = "all" }))
+check(#pg.items == 1 and pg.items[1].attached == 3 and pg.items[1].set[2].label == "Sanchez", "trailer sets filter, with what hangs on them")
+pg = pageOf(fire("builds:list", 2, { query = "sanchez", types = {}, scope = "mine" }))
+check(#pg.items == 2, "search finds what a set carries")
+out = fire("builds:spawn", 1, setId)
+local sent = out[1].args[1]
+check(#sent.attached == 3 and sent.attached[2].link == "fixed" and sent.attached[1].on == 0, "spawn sends the set")
+
+t, bad = told(fire("builds:save", 2, "Trailer only", "0xEE", { 1 }, { bike(0) }, true))
+check(not bad, "a trailer saves without its car")
+
+fire = boot()
+pg = pageOf(fire("builds:list", 2, { query = "dirt", types = {}, scope = "all" }))
+check(#pg.items == 1 and pg.items[1].attached == 3, "a set survives a restart")
+out = fire("builds:spawn", 2, pg.items[1].id)
+check(#out[1].args[1].attached[3].parts == 2, "with its vehicles' parts")
+pg = pageOf(fire("builds:list", 2, { query = "trailer only", types = {}, scope = "all" }))
+check(pg.items[1].towed == true, "towed kept")
+t, bad = told(fire("builds:delete", 2, setId))
+check(not bad and store["build_" .. setId] == "" and store["build_" .. setId .. "_2"] == "", "delete clears every record")
 print("all passed")

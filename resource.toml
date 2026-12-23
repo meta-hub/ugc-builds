@@ -1,7 +1,7 @@
 dependencies = ["vehicles"]
 
 [resource]
-description = "Saved builds: a player in a modded car names it and saves it, model and every part, and everyone on the server can find it and spawn a copy. /builds or F5 opens the menu. Only the player who saved a build, or staff with builds.admin, can delete it. Needs the Vehicles mod, which the store installs with it."
+description = "Saved builds: a player in a modded car names it and saves it, model and every part, with the trailer it tows and what is strapped on, and everyone on the server can find it and spawn a copy. /builds or F5 opens the menu. Only the player who saved a build, or staff with builds.admin, can delete it. Needs the Vehicles mod, which the store installs with it."
 version = "0.1.0"
 
 [scripts]

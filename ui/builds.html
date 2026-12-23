@@ -11,19 +11,25 @@
   <header>
     <div class="grow">
       <h1>Saved builds</h1>
-      <p class="soft">Modded cars saved by everyone on this server · <b id="total" class="peach">0</b> builds</p>
+      <p class="soft">Modded cars and trailer sets saved by everyone on this server · <b id="total" class="peach">0</b> builds</p>
     </div>
     <button type="button" id="close" class="icon" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </header>
 
   <form id="save" hidden>
-    <div class="here">
-      <b id="here-title">In your car</b>
-      <span id="here-about" class="soft"></span>
+    <div class="save-row">
+      <div class="here">
+        <b id="here-title">In your car</b>
+        <span id="here-about" class="soft"></span>
+      </div>
+      <label for="name" class="hide">Name for this build</label>
+      <input id="name" class="fld grow" type="text" autocomplete="off" spellcheck="false" placeholder="Name this build">
+      <button type="submit" id="save-go" class="pri" disabled>Save</button>
     </div>
-    <label for="name" class="hide">Name for this build</label>
-    <input id="name" class="fld grow" type="text" autocomplete="off" spellcheck="false" placeholder="Name this build">
-    <button type="submit" id="save-go" class="pri" disabled>Save</button>
+    <div id="include" role="group" aria-label="What to save" hidden>
+      <span class="peach">Include</span>
+      <span id="chips"></span>
+    </div>
   </form>
 
   <div id="tools">
@@ -66,8 +72,9 @@
           <span class="grow"></span>
           <span class="soft">Spawned <b id="d-spawns" class="peach">0</b> times</span>
         </div>
-        <h3>What's saved</h3>
+        <h3 id="d-saved-title">What's saved</h3>
         <p id="d-saved"></p>
+        <ul id="d-set" hidden></ul>
         <span class="grow"></span>
         <div id="acts">
           <button type="button" id="spawn" class="pri grow">Spawn</button>

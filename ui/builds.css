@@ -65,7 +65,21 @@ select option { background: #1d1038; }
 .seg button[aria-pressed="true"] { background: var(--picked); color: var(--peach); }
 
 /* Saving */
-#save { flex: none; margin: 0 24px 12px; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; border: 1px solid rgba(255, 177, 92, 0.5); border-radius: 4px; background: rgba(255, 177, 92, 0.12); }
+#save { flex: none; margin: 0 24px 12px; display: flex; flex-direction: column; gap: 8px; padding: 10px 10px 10px 16px; border: 1px solid rgba(255, 177, 92, 0.5); border-radius: 4px; background: rgba(255, 177, 92, 0.12); }
+.save-row { display: flex; align-items: center; gap: 12px; }
+#include { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#include > .peach { font-size: 14px; font-weight: 600; padding-right: 4px; }
+#chips { display: contents; }
+.chip { height: 34px; padding: 0 12px 0 8px; display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 4px; font-size: 14px; font-weight: 600; background: transparent; color: rgba(255, 255, 255, 0.85); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25); }
+.chip .box { width: 18px; height: 18px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.5); }
+.chip .box svg { width: 14px; height: 14px; stroke-width: 3; opacity: 0; }
+.chip[aria-checked="true"] { background: rgba(255, 177, 92, 0.24); color: var(--peach); box-shadow: none; }
+.chip[aria-checked="true"] .box { background: var(--accent); color: var(--ink); box-shadow: none; }
+.chip[aria-checked="true"] .box svg { opacity: 1; }
+#d-set { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+#d-set li { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 4px; background: rgba(8, 3, 18, 0.3); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+#d-set li .car { width: 38px; height: 17px; flex: none; }
+#d-set li b { font-size: 15px; font-weight: 600; }
 .here { flex: none; width: 270px; }
 .here b { display: block; font-size: 16px; }
 #save .fld { height: 48px; }
