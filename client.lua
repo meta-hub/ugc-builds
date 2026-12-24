@@ -131,10 +131,10 @@ end
 local MOST_IN_RIG = 8     -- core's limit for one tree
 local DEEPEST = 3         -- trailers behind trailers
 local HOOK_EVERY = 700    -- ms between tries to hook a trailer on
-local HOOK_FOR = 12000    -- ms before giving up on it
 local REACH = 30          -- metres from the car that a rig can reach
-local SETTLE = 1000       -- ms a spawned trailer is left alone before hooking
-local STRAIGHT = 5        -- degrees of bend a hooked trailer is left with
+local STRAIGHT = 2        -- degrees of bend a hooked trailer is left with
+local STEADY_TICKS = 5    -- ticks it must hold straight before it is shown
+local HOOK_TICKS = 600    -- ticks before giving up (about 15 s)
 
 local function trailerOf(car)
     local towing, trailer = VEHICLE.GetVehicleTrailerVehicle(car)
@@ -295,83 +295,93 @@ end
 -- Returns the vehicles made, in order.
 local function spawnAttached(root, attached, fit)
     local made = { [0] = root }
-    for i, a in ipairs(attached) do
+
+    local function spawnOne(i, a)
         local parent = made[a.on]
         if not parent then
-            break
+            return nil
         end
         local key = math.tointeger(tonumber(a.model)) or error("not a model key")
         local o = a.offset
         local rel
         if a.link == "tow" then
-            -- Straight behind, however crooked it was when saved: the hitch
-            -- would swing it into line anyway.
+            -- Straight behind, however crooked it was when saved.
             rel = { pos = { 0, -math.sqrt(o[1] ^ 2 + o[2] ^ 2), o[3] }, rot = { 0, 0, 0, 1 } }
         else
             rel = { pos = { o[1], o[2], o[3] + 0.5 }, rot = a.rot }
         end
-        local pose = poseOf(parent)
-        local at = compose(pose, rel)
-        -- Turned as what it hangs on, by that one's own heading: a heading and
-        -- a rotation's yaw needn't agree in this game.
+        local at = compose(poseOf(parent), rel)
+        -- Turned as what it hangs on, by that one's own heading.
         local heading = ENTITY.GetEntityHeading(parent) + toEuler(rel.rot).z
-        Log.info(("spawning %s: parent heading %.3f, yaw %.3f"):format(a.model, ENTITY.GetEntityHeading(parent), toEuler(pose.rot).z))
         local e = Vehicles.spawn(key, { x = at.pos[1], y = at.pos[2], z = at.pos[3] }, heading)
         made[i] = e
         pcall(fit, e, a.parts)
-        if a.link == "fixed" then
-            local r = toEuler(a.rot)
-            ENTITY.AttachEntityToEntity(e, parent, 0, { x = o[1], y = o[2], z = o[3] }, r,
-                false, false, false, false, ORDER)
-            -- No SET_ENTITY_NO_COLLISION_ENTITY: the attachment has no
-            -- collision of its own, and DETACH_ENTITY gives it back, but a
-            -- lasting no-collision pair outlives it and the bike falls
-            -- through the deck once it is let go.
-        end
+        return e, parent
     end
-    -- Hooks the trailers on, front first. Each is left to settle first, and
-    -- the game may hook it on itself meanwhile; then it is asked to, and
-    -- asked again only while it hasn't.
+
     local function bend(truck, trailer)
         return math.deg(toEuler(relative(poseOf(truck), poseOf(trailer)).rot).z)
     end
-    -- The game's hook leaves a trailer at right angles to its truck (driving
-    -- would swing it into line): it goes back where it stood, hooked.
-    local function straighten(truck, trailer, pose)
-        local tries = 0
-        while math.abs(bend(truck, trailer)) > STRAIGHT and tries < 5 and trailerOf(truck) == trailer do
-            ENTITY.SetEntityCoordsNoOffset(trailer, { x = pose.pos[1], y = pose.pos[2], z = pose.pos[3] }, false, false, false, -1.0)
-            ENTITY.SetEntityRotation(trailer, toEuler(pose.rot), ORDER, true)
-            tries = tries + 1
-            Thread.sleep(300)
-        end
-        return tries
-    end
-    for i, a in ipairs(attached) do
-        if a.link == "tow" and made[i] then
-            local truck, trailer = made[a.on], made[i]
-            local stood = poseOf(trailer)
-            local before = bend(truck, trailer)
-            local waited = 0
-            while trailerOf(truck) ~= trailer and waited < SETTLE do
-                Thread.sleep(100)
-                waited = waited + 100
-            end
-            local byGame = trailerOf(truck) == trailer
-            local tries = 0
-            while trailerOf(truck) ~= trailer and waited < HOOK_FOR do
-                VEHICLE.AttachVehicleToTrailer(truck, trailer, 10.0)
-                tries = tries + 1
-                Thread.sleep(HOOK_EVERY)
-                waited = waited + HOOK_EVERY
-            end
-            Thread.sleep(500)
-            local hooked = bend(truck, trailer)
-            local put = straighten(truck, trailer, stood)
-            Log.info(("hooking %s: bend %.1f deg before, %.1f hooked, %.1f after %d straightenings; hooked by the game %s, asked %d times, still hooked %s"):format(
-                a.model, before, hooked, bend(truck, trailer), put, tostring(byGame), tries, tostring(trailerOf(truck) == trailer)))
+
+    -- The game's hook leaves a trailer at right angles to its truck, and has
+    -- no say in the angle. So the trailer is hidden, hooked, and put back
+    -- where it stood every tick until it holds there straight, then shown:
+    -- nobody sees it bend.
+    local function hook(truck, trailer, model)
+        local stood = poseOf(trailer)
+        ENTITY.SetEntityVisible(trailer, false)
+        local ticks, asked, steady, since = 0, 0, 0, HOOK_EVERY
+        local last = Timer.now()
+        while steady < STEADY_TICKS and ticks < HOOK_TICKS do
+            local now = Timer.now()
+            since = since + (now - last)
+            last = now
             if trailerOf(truck) ~= trailer then
-                Log.warn("a trailer wouldn't hook on")
+                steady = 0
+                if since >= HOOK_EVERY then
+                    VEHICLE.AttachVehicleToTrailer(truck, trailer, 10.0)
+                    asked, since = asked + 1, 0
+                end
+            elseif math.abs(bend(truck, trailer)) > STRAIGHT then
+                steady = 0
+                ENTITY.SetEntityCoordsNoOffset(trailer, { x = stood.pos[1], y = stood.pos[2], z = stood.pos[3] }, false, false, false, -1.0)
+                ENTITY.SetEntityRotation(trailer, toEuler(stood.rot), ORDER, true)
+            else
+                steady = steady + 1
+            end
+            ticks = ticks + 1
+            Thread.sleep(0)
+        end
+        ENTITY.SetEntityVisible(trailer, true)
+        local hooked = trailerOf(truck) == trailer
+        Log.info(("hooking %s: %d ticks, asked %d times, bend %.1f deg, hooked %s"):format(
+            model, ticks, asked, bend(truck, trailer), tostring(hooked)))
+        if not hooked then
+            Log.warn("a trailer wouldn't hook on")
+        end
+    end
+
+    -- Trailers first, each hooked before what rides on it is made.
+    for i, a in ipairs(attached) do
+        if a.link == "tow" then
+            local trailer, truck = spawnOne(i, a)
+            if trailer then
+                hook(truck, trailer, a.model)
+            end
+        end
+    end
+    -- Then what is fixed, each after what it hangs on.
+    for i, a in ipairs(attached) do
+        if a.link == "fixed" then
+            local e, parent = spawnOne(i, a)
+            if e then
+                local o = a.offset
+                ENTITY.AttachEntityToEntity(e, parent, 0, { x = o[1], y = o[2], z = o[3] }, toEuler(a.rot),
+                    false, false, false, false, ORDER)
+                -- No SET_ENTITY_NO_COLLISION_ENTITY: the attachment has no
+                -- collision of its own, and DETACH_ENTITY gives it back, but a
+                -- lasting no-collision pair outlives it and the bike falls
+                -- through the deck once it is let go.
             end
         end
     end

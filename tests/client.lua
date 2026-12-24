@@ -74,6 +74,7 @@ local function boot()
         end,
         SetEntityNoCollisionEntity = function(a, b) w.apart = (w.apart or 0) + 1 end,
         SetEntityAsMissionEntity = function() end,
+        SetEntityVisible = function(e, on) car(e).visible = on end,
         SetEntityCoordsNoOffset = function(e, p) car(e).pos = { p.x, p.y, p.z } end,
         SetEntityRotation = function(e, r, order) assert(order == 2); car(e).heading = r.z end,
         DeleteEntity = function(e) w.cars[e] = nil; w.deleted[#w.deleted + 1] = e; return 0 end,
@@ -92,7 +93,21 @@ local function boot()
         if e == PED then return { x = w.pedAt[1], y = w.pedAt[2], z = w.pedAt[3] } end
         return f(e, alive)
     end end)(env.ENTITY.GetEntityCoords)
-    env.Thread = { sleep = function() end, spawn = function() end }
+    w.clock = 0
+    env.Thread = {
+        sleep = function(ms)
+            w.clock = w.clock + math.max(ms, 25) -- a tick is about 25 ms
+            -- Each tick, a trailer the player can see must be in line with its truck.
+            for truck, trailer in pairs(w.trailers) do
+                local t, c = w.cars[trailer], w.cars[truck]
+                if t and c and t.visible ~= false and math.abs(t.heading - c.heading) > 0.01 then
+                    w.seenBent = true
+                end
+            end
+        end,
+        spawn = function() end,
+    }
+    env.Timer = { now = function() return w.clock end }
     env.Log = { info = function() end, warn = function(...) print("WARN", ...) end, error = print, debug = function() end }
     env.Hash = { modelKey = function(name) return #name end }
     env.NAMES = {}
@@ -202,6 +217,7 @@ local fx, fy = -math.sin(yaw), math.cos(yaw)          -- the truck's forward
 local dx, dy = tlp[1] - tp[1], tlp[2] - tp[2]
 check(near(dx * fy - dy * fx, 0) and near(dx * fx + dy * fy, -math.sqrt(0.3 ^ 2 + 4.7 ^ 2)), "straight behind the truck")
 check(near(w.cars[tl].heading, yaw), "facing the truck's way, by its heading")
+check(not w.seenBent and w.cars[tl].visible == true, "never seen bent: hidden until straight, then shown")
 check(tlp[2] > 0, "and in front of the player")
 check(w.cars[b1].on == tl and near(w.cars[b1].offset[1], SLOT[1]) and near(w.cars[b1].offset[3], SLOT[3]), "a bike fixed at its slot")
 check(w.cars[b2].on == tl and near(w.cars[b2].offset[1], -SLOT[1]), "the other at the other")
