@@ -323,14 +323,21 @@ local function spawnAttached(root, attached, fit)
         return math.deg(toEuler(relative(poseOf(truck), poseOf(trailer)).rot).z)
     end
 
-    -- The game's hook leaves a trailer at right angles to its truck, and has
-    -- no say in the angle. So the trailer is hidden, hooked, and put back
-    -- where it stood every tick until it holds there straight, then shown:
-    -- nobody sees it bend.
+    -- Hooks a trailer on as the game's own scripts do (robbergetvehicle):
+    -- legs up, turned as the truck, ATTACH_VEHICLE_TO_TRAILER with 0, then its
+    -- physics woken. A 10 m search left it at right angles. In case the hook
+    -- still bends it, it is hidden meanwhile and put back where it stood every
+    -- tick until it holds there straight, then shown.
+    local function ask(truck, trailer)
+        pcall(VEHICLE.N_0x2CA2B25AA4F2F072, trailer) -- SET_TRAILER_LEGS_RAISED (unnamed in our NativeDB)
+        ENTITY.SetEntityRotation(trailer, ENTITY.GetEntityRotation(truck, ORDER), ORDER, false)
+        VEHICLE.AttachVehicleToTrailer(truck, trailer, 0.0)
+        ENTITY.ActivatePhysics(trailer)
+    end
     local function hook(truck, trailer, model)
         local stood = poseOf(trailer)
         ENTITY.SetEntityVisible(trailer, false)
-        local ticks, asked, steady, since = 0, 0, 0, HOOK_EVERY
+        local ticks, asked, steady, since, firstBend = 0, 0, 0, HOOK_EVERY, nil
         local last = Timer.now()
         while steady < STEADY_TICKS and ticks < HOOK_TICKS do
             local now = Timer.now()
@@ -339,9 +346,12 @@ local function spawnAttached(root, attached, fit)
             if trailerOf(truck) ~= trailer then
                 steady = 0
                 if since >= HOOK_EVERY then
-                    VEHICLE.AttachVehicleToTrailer(truck, trailer, 10.0)
+                    ask(truck, trailer)
                     asked, since = asked + 1, 0
                 end
+            elseif firstBend == nil then
+                -- How the hook left it, before any straightening.
+                firstBend = bend(truck, trailer)
             elseif math.abs(bend(truck, trailer)) > STRAIGHT then
                 steady = 0
                 ENTITY.SetEntityCoordsNoOffset(trailer, { x = stood.pos[1], y = stood.pos[2], z = stood.pos[3] }, false, false, false, -1.0)
@@ -354,8 +364,8 @@ local function spawnAttached(root, attached, fit)
         end
         ENTITY.SetEntityVisible(trailer, true)
         local hooked = trailerOf(truck) == trailer
-        Log.info(("hooking %s: %d ticks, asked %d times, bend %.1f deg, hooked %s"):format(
-            model, ticks, asked, bend(truck, trailer), tostring(hooked)))
+        Log.info(("hooking %s: bend %.1f deg as hooked, %.1f in the end; %d ticks, asked %d times, hooked %s"):format(
+            model, firstBend or 0 / 0, bend(truck, trailer), ticks, asked, tostring(hooked)))
         if not hooked then
             Log.warn("a trailer wouldn't hook on")
         end

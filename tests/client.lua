@@ -42,8 +42,10 @@ local function boot()
     env.VEHICLE = {
         GetPedInVehicleSeat = function(v) return v == w.seat and PED or (w.cars[v] and w.cars[v].driver) or 0 end,
         GetVehicleTrailerVehicle = function(v) local t = w.trailers[v]; return t ~= nil, t or 0 end,
+        N_0x2CA2B25AA4F2F072 = function(trailer) w.legsUp = trailer end,
         AttachVehicleToTrailer = function(truck, trailer, radius)
-            assert(radius == 10.0)
+            assert(radius == 0.0, "hooked as the game's scripts do")
+            assert(near(w.cars[trailer].heading, w.cars[truck].heading), "turned as the truck first")
             w.hookTries = w.hookTries + 1
             if w.hookTries >= 2 then
                 -- The second try holds, and leaves it at right angles, as the game does.
@@ -75,6 +77,7 @@ local function boot()
         SetEntityNoCollisionEntity = function(a, b) w.apart = (w.apart or 0) + 1 end,
         SetEntityAsMissionEntity = function() end,
         SetEntityVisible = function(e, on) car(e).visible = on end,
+        ActivatePhysics = function(e) w.woken = e end,
         SetEntityCoordsNoOffset = function(e, p) car(e).pos = { p.x, p.y, p.z } end,
         SetEntityRotation = function(e, r, order) assert(order == 2); car(e).heading = r.z end,
         DeleteEntity = function(e) w.cars[e] = nil; w.deleted[#w.deleted + 1] = e; return 0 end,
@@ -218,6 +221,7 @@ local dx, dy = tlp[1] - tp[1], tlp[2] - tp[2]
 check(near(dx * fy - dy * fx, 0) and near(dx * fx + dy * fy, -math.sqrt(0.3 ^ 2 + 4.7 ^ 2)), "straight behind the truck")
 check(near(w.cars[tl].heading, yaw), "facing the truck's way, by its heading")
 check(not w.seenBent and w.cars[tl].visible == true, "never seen bent: hidden until straight, then shown")
+check(w.legsUp == tl and w.woken == tl, "legs raised and physics woken, as the game's scripts do")
 check(tlp[2] > 0, "and in front of the player")
 check(w.cars[b1].on == tl and near(w.cars[b1].offset[1], SLOT[1]) and near(w.cars[b1].offset[3], SLOT[3]), "a bike fixed at its slot")
 check(w.cars[b2].on == tl and near(w.cars[b2].offset[1], -SLOT[1]), "the other at the other")
