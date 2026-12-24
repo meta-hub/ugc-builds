@@ -323,8 +323,10 @@ local function spawnAttached(root, attached, fit)
             local r = toEuler(a.rot)
             ENTITY.AttachEntityToEntity(e, parent, 0, { x = o[1], y = o[2], z = o[3] }, r,
                 false, false, false, false, ORDER)
-            ENTITY.SetEntityNoCollisionEntity(e, parent, false)
-            ENTITY.SetEntityNoCollisionEntity(parent, e, false)
+            -- No SET_ENTITY_NO_COLLISION_ENTITY: the attachment has no
+            -- collision of its own, and DETACH_ENTITY gives it back, but a
+            -- lasting no-collision pair outlives it and the bike falls
+            -- through the deck once it is let go.
         end
     end
     -- Hooks the trailers on, front first. Each is left to settle first, and

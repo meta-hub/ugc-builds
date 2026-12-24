@@ -205,7 +205,7 @@ check(near(w.cars[tl].heading, yaw), "facing the truck's way, by its heading")
 check(tlp[2] > 0, "and in front of the player")
 check(w.cars[b1].on == tl and near(w.cars[b1].offset[1], SLOT[1]) and near(w.cars[b1].offset[3], SLOT[3]), "a bike fixed at its slot")
 check(w.cars[b2].on == tl and near(w.cars[b2].offset[1], -SLOT[1]), "the other at the other")
-check(w.apart == 4, "no collision between the bikes and the trailer")
+check(w.apart == nil, "no lasting no-collision pair, so a bike let go stands on the deck")
 check(#w.cars[b1].parts == 1 and w.cars[b1].parts[1] == 41 and w.cars[tl].parts[1] == 9, "each gets its parts")
 
 -- The next spawn takes the whole rig away first.
