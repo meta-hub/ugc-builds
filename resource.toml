@@ -1,0 +1,22 @@
+dependencies = ["vehicles"]
+
+[resource]
+description = "Saved builds: a player in a modded car names it and saves it, model and every part, with the trailer it tows and what is strapped on, and everyone on the server can find it and spawn a copy. /builds or F5 opens the menu. Only the player who saved a build, or staff with builds.admin, can delete it. Needs the Vehicles mod, which the store installs with it."
+version = "0.1.0"
+
+[scripts]
+shared = ["config.lua"]
+server = ["server.lua"]
+client = ["@vehicles/names.lua", "client.lua"] # names.lua sets NAMES
+
+[files]
+ui = [
+    "ui/builds.html",
+    "ui/builds.css",
+    "ui/builds.js",
+    "ui/fonts/Barlow-400.latin.woff2",
+    "ui/fonts/Barlow-600.latin.woff2",
+    "ui/fonts/Barlow-700.latin.woff2",
+    "ui/fonts/BarlowCondensed-600.latin.woff2",
+    "ui/fonts/BarlowCondensed-700.latin.woff2",
+]
