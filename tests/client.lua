@@ -86,7 +86,12 @@ local function boot()
         spawn = function(key, pos, heading) return w.add(key, { pos.x, pos.y, pos.z }, heading - SHIFT) end,
         nearby = function() local out = {}; for id in pairs(w.cars) do out[#out + 1] = id end; table.sort(out); return out end,
         parts = function(e) return table.move(car(e).parts, 1, #car(e).parts, 1, {}) end,
-        addPart = function(e, p) table.insert(car(e).parts, p); return true end,
+        addPart = function(e, p)
+            -- A part can take another off as it goes on, as a panel brings its own paint.
+            local gone = w.knocks and w.knocks[p]
+            if gone then env.Vehicles.removePart(e, gone) end
+            table.insert(car(e).parts, p); return true
+        end,
         removePart = function(e, p)
             for i, x in ipairs(car(e).parts) do if x == p then table.remove(car(e).parts, i) return true end end
             return false
@@ -228,9 +233,20 @@ check(w.cars[b2].on == tl and near(w.cars[b2].offset[1], -SLOT[1]), "the other a
 check(w.apart == nil, "no lasting no-collision pair, so a bike let go stands on the deck")
 check(#w.cars[b1].parts == 1 and w.cars[b1].parts[1] == 41 and w.cars[tl].parts[1] == 9, "each gets its parts")
 
+-- Parts that knock each other off still all end up on: 2 takes 1 off as
+-- it goes on, so fitting goes round again.
+w.knocks = { [2] = 1 }
+w.spawn({ name = "Paint", model = "0xAA", parts = { 1, 2, 3 }, attached = {} })
+local painted
+for id, c in pairs(w.cars) do if c.key == 0xAA then painted = c end end
+local on = {}
+for _, p in ipairs(painted.parts) do on[p] = true end
+check(on[1] and on[2] and on[3] and #painted.parts == 3, "parts one takes off another are put back")
+w.knocks = nil
+
 -- The next spawn takes the whole rig away first.
 w.spawn({ name = "Car", model = "0xAA", parts = {}, attached = {} })
-check(#w.deleted == 4 and w.cars[tl] == nil and w.cars[b1] == nil, "the last rig goes, bikes and all")
+check(#w.deleted == 5 and w.cars[tl] == nil and w.cars[b1] == nil, "the last rig goes, bikes and all (and the painted car)")
 
 -- But a bike someone else rides away on stays.
 w = boot()

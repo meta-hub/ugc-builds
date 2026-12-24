@@ -315,7 +315,10 @@ local function spawnAttached(root, attached, fit)
         local heading = ENTITY.GetEntityHeading(parent) + toEuler(rel.rot).z
         local e = Vehicles.spawn(key, { x = at.pos[1], y = at.pos[2], z = at.pos[3] }, heading)
         made[i] = e
-        pcall(fit, e, a.parts)
+        local fitted, err = pcall(fit, e, a.parts, a.model)
+        if not fitted then
+            Log.warn(("fitting %s: %s"):format(a.model, tostring(err)))
+        end
         return e, parent
     end
 
@@ -558,36 +561,61 @@ end
 
 -- Makes the car's parts the build's: off with what it has that the build
 -- doesn't, then on with the rest, a few a tick (the game is slow at it).
--- Returns how many of the build's parts the car has at the end.
-local function fit(car, wanted)
+-- Saved parts are in number order, not the order they went on, and a part
+-- going on can take another off (a panel brings its own paint), so it goes
+-- round again until nothing changes. Returns how many of the build's parts
+-- the car has at the end.
+local ROUNDS = 4
+local function fit(car, wanted, what)
     local want = {}
     for _, part in ipairs(wanted) do
         want[part] = true
     end
-    local has = {}
-    for _, part in ipairs(Vehicles.parts(car)) do
-        has[part] = true
-        if not want[part] then
-            Vehicles.removePart(car, part)
-            Thread.sleep(0)
+    local refused, rounds = {}, 0
+    for _ = 1, ROUNDS do
+        rounds = rounds + 1
+        local has, changed, wrong = {}, false, 0
+        for _, part in ipairs(Vehicles.parts(car)) do
+            has[part] = true
+            if not want[part] then
+                wrong = wrong + 1
+                changed = Vehicles.removePart(car, part) or changed
+                Thread.sleep(0)
+            end
+        end
+        for _, part in ipairs(wanted) do
+            if not has[part] then
+                wrong = wrong + 1
+                if Vehicles.addPart(car, part) then
+                    changed = true
+                else
+                    refused[part] = true
+                end
+                Thread.sleep(0)
+            end
+        end
+        if wrong == 0 or not changed then
+            break
         end
     end
-    for _, part in ipairs(wanted) do
-        if not has[part] then
-            Vehicles.addPart(car, part)
-            Thread.sleep(0)
-        end
-    end
-    -- Some parts bring others along: count what is on now.
-    local now, fitted = {}, 0
+    local now, fitted, extra = {}, 0, 0
     for _, part in ipairs(Vehicles.parts(car)) do
         now[part] = true
+        if not want[part] then
+            extra = extra + 1
+        end
     end
+    local missing = {}
     for _, part in ipairs(wanted) do
         if now[part] then
             fitted = fitted + 1
+        else
+            missing[#missing + 1] = ("%d%s"):format(part, refused[part] and " (refused)" or "")
         end
     end
+    Log.info(("fitting %s: %d of %d parts on after %d rounds, %d it shouldn't have%s"):format(
+        tostring(what), fitted, #wanted, rounds, extra,
+        #missing > 0 and "; missing " .. table.concat(missing, ", ", 1, math.min(#missing, 12)) or ""))
     return fitted
 end
 
@@ -630,7 +658,7 @@ Events.on("builds:spawn", function(_, build)
 
     local fitted, err = 0, nil
     ok, err = pcall(function()
-        fitted = fit(car, build.parts)
+        fitted = fit(car, build.parts, build.model)
     end)
     if not ok then
         Log.warn(("fitting %s: %s"):format(build.name, tostring(err)))

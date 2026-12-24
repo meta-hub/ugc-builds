@@ -308,13 +308,22 @@ $("copy").addEventListener("click", () => {
 })
 
 $("close").addEventListener("click", () => ask("close"))
+// Closes as the key comes up, as the trainer does: closed on the way down,
+// the game gets the keys back while Esc is still held and opens its pause
+// menu. `closing` leaves out a press that began before the menu was shown.
+let closing = false
+const closes = e =>
+    e.key === "Escape" || (e.key === "Backspace" && !e.target.matches?.("input, select, textarea"))
 document.addEventListener("keydown", e => {
-    if (!shown) return
-    const inField = e.target.matches?.("input, select, textarea")
-    if (e.key === "Escape" || (e.key === "Backspace" && !inField)) {
-        e.preventDefault()
-        ask("close")
-    }
+    if (!shown || !closes(e)) return
+    e.preventDefault()
+    if (!e.repeat) closing = true
+})
+document.addEventListener("keyup", e => {
+    if (!shown || !closes(e) || !closing) return
+    e.preventDefault()
+    closing = false
+    ask("close")
 })
 
 // From Lua -------------------------------------------------------------------
@@ -328,6 +337,7 @@ ugc.onMessage(data => {
             break
         case "shown":
             shown = !!data.shown
+            closing = false
             $("menu").hidden = !shown
             break
         case "here": {
