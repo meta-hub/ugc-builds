@@ -7,6 +7,9 @@ local function check(cond, msg) if not cond then error("FAIL: " .. msg, 2) end p
 local function near(a, b, eps) return math.abs(a - b) < (eps or 1e-3) end
 
 local PED = 1
+-- In this fake a heading is the rotation's yaw plus SHIFT, so code that mixes
+-- the two turns things.
+local SHIFT = math.pi / 2
 local function boot()
     local w = { cars = {}, next = 100, trailers = {}, hookTries = 0, deleted = {}, seat = nil, toServer = {}, ui = {} }
     local handlers, commands = {}, {}
@@ -53,10 +56,11 @@ local function boot()
             local c = car(e)
             return { x = 0, y = 0, z = c.on and (w.cars[c.on].heading + c.turn) or c.heading }
         end,
-        GetEntityHeading = function(e) return e == PED and w.pedHeading or car(e).heading end,
+        GetEntityHeading = function(e) return e == PED and w.pedHeading or car(e).heading + SHIFT end,
         DoesEntityExist = function(e) return w.cars[e] ~= nil end,
         IsEntityDead = function() return false end,
-        GetEntityAttachedTo = function(e) return car(e).on or 0 end,
+        GetEntityAttachedTo = function(e) return (not car(e).hidden and car(e).on) or 0 end,
+        IsEntityAttachedToEntity = function(e, p) return car(e).on == p end,
         IsEntityAttached = function(e) return car(e).on ~= nil end,
         DetachEntity = function(e) car(e).on = nil end,
         AttachEntityToEntity = function(e, p, bone, off, rot, p9, soft, collision, isPed, order)
@@ -69,7 +73,7 @@ local function boot()
         DeleteEntity = function(e) w.cars[e] = nil; w.deleted[#w.deleted + 1] = e; return 0 end,
     }
     env.Vehicles = {
-        spawn = function(key, pos, heading) return w.add(key, { pos.x, pos.y, pos.z }, heading) end,
+        spawn = function(key, pos, heading) return w.add(key, { pos.x, pos.y, pos.z }, heading - SHIFT) end,
         nearby = function() local out = {}; for id in pairs(w.cars) do out[#out + 1] = id end; table.sort(out); return out end,
         parts = function(e) return table.move(car(e).parts, 1, #car(e).parts, 1, {}) end,
         addPart = function(e, p) table.insert(car(e).parts, p); return true end,
@@ -115,6 +119,7 @@ local function rig(w)
         local b = w.add(0xC3, nil, 0, { 40 + i })
         local c = w.cars[b]
         c.on, c.offset, c.turn = trailer, { x, SLOT[2], SLOT[3] }, 0
+        c.hidden = i == 2 -- the game names nothing it is attached to; asking finds it
         bikes[i] = b
     end
     local loose = w.add(0xD4, { 300, 300, 0 }, 0, {}) -- not on anything
@@ -180,8 +185,12 @@ local tr, tl, b1, b2 = made[1], made[2], made[3], made[4]
 check(w.seat == tr and w.cars[tr].key == 0xA1, "the player drives the truck")
 check(w.trailers[tr] == tl and w.hookTries == 2, "the trailer is hooked on, tried again until it held")
 local tp, tlp = w.at(tr), w.at(tl)
-check(near(math.sqrt((tp[1] - tlp[1]) ^ 2 + (tp[2] - tlp[2]) ^ 2), math.sqrt(0.3 ^ 2 + 4.7 ^ 2)) and near(tlp[1], tp[1]), "straight behind the truck")
-check(tp[2] - tlp[2] > 4 and tlp[2] > 0, "and in front of the player")
+local yaw = w.cars[tr].heading
+local fx, fy = -math.sin(yaw), math.cos(yaw)          -- the truck's forward
+local dx, dy = tlp[1] - tp[1], tlp[2] - tp[2]
+check(near(dx * fy - dy * fx, 0) and near(dx * fx + dy * fy, -math.sqrt(0.3 ^ 2 + 4.7 ^ 2)), "straight behind the truck")
+check(near(w.cars[tl].heading, yaw), "facing the truck's way, by its heading")
+check(tlp[2] > 0, "and in front of the player")
 check(w.cars[b1].on == tl and near(w.cars[b1].offset[1], SLOT[1]) and near(w.cars[b1].offset[3], SLOT[3]), "a bike fixed at its slot")
 check(w.cars[b2].on == tl and near(w.cars[b2].offset[1], -SLOT[1]), "the other at the other")
 check(w.apart == 4, "no collision between the bikes and the trailer")

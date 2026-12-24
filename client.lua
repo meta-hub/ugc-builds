@@ -132,6 +132,7 @@ local MOST_IN_RIG = 8     -- core's limit for one tree
 local DEEPEST = 3         -- trailers behind trailers
 local HOOK_EVERY = 700    -- ms between tries to hook a trailer on
 local HOOK_FOR = 12000    -- ms before giving up on it
+local REACH = 30          -- metres from the car that a rig can reach
 
 local function trailerOf(car)
     local towing, trailer = VEHICLE.GetVehicleTrailerVehicle(car)
@@ -166,26 +167,32 @@ local function readRig(car)
         front = #rig
     end
     -- What is fixed on any of them: a bike on its slot, a car on a car trailer.
-    local onWhat = {}
+    -- The game names what holds it; failing that, each is asked in turn.
+    local here = ENTITY.GetEntityCoords(car, true)
+    local close = {}
     for _, e in ipairs(Vehicles.nearby()) do
         if not inRig[e] and ENTITY.DoesEntityExist(e) then
-            local to = ENTITY.GetEntityAttachedTo(e)
-            if to ~= 0 then
-                onWhat[to] = onWhat[to] or {}
-                table.insert(onWhat[to], e)
+            local at = ENTITY.GetEntityCoords(e, true)
+            if (at.x - here.x) ^ 2 + (at.y - here.y) ^ 2 + (at.z - here.z) ^ 2 < REACH ^ 2 then
+                close[#close + 1] = e
             end
         end
     end
     local i = 1
     while i <= #rig do
-        if rig[i].depth < DEEPEST then
-            for _, e in ipairs(onWhat[rig[i].handle] or {}) do
-                add(e, i, "fixed")
+        local node = rig[i]
+        if node.depth < DEEPEST then
+            for _, e in ipairs(close) do
+                if not inRig[e] and (ENTITY.GetEntityAttachedTo(e) == node.handle
+                    or ENTITY.IsEntityAttachedToEntity(e, node.handle))
+                then
+                    add(e, i, "fixed")
+                end
             end
         end
         i = i + 1
     end
-    return rig
+    return rig, close
 end
 
 -- What to save of `rig`: the entries whose handles are in `keep`, each with
@@ -219,6 +226,27 @@ local function chosen(rig, keep)
     return rig[first], attached
 end
 
+-- For ugc.log: the vehicles near the car and what holds each, so a bike that
+-- isn't saved with its trailer can be told apart from one that isn't held.
+local function describe(rig, close)
+    local names = {}
+    for i, e in ipairs(rig) do
+        names[e.handle] = ("#%d"):format(i)
+    end
+    local lines = {}
+    for i, e in ipairs(rig) do
+        lines[#lines + 1] = ("#%d %s %s on #%s"):format(i, keyText(e.key), e.link or "car", tostring(e.on))
+    end
+    for _, e in ipairs(close) do
+        if not names[e] then
+            local to = ENTITY.GetEntityAttachedTo(e)
+            lines[#lines + 1] = ("near %s attached=%s to=%s"):format(
+                keyText(ENTITY.GetEntityModel(e)), tostring(ENTITY.IsEntityAttached(e)), names[to] or tostring(to))
+        end
+    end
+    Log.info("saving a rig: " .. table.concat(lines, "; "))
+end
+
 -- Makes `attached` (as the server keeps it) on `root`, spawned at `rootPose`.
 -- Returns the vehicles made, in order.
 local function spawnAttached(root, attached, fit)
@@ -238,8 +266,13 @@ local function spawnAttached(root, attached, fit)
         else
             rel = { pos = { o[1], o[2], o[3] + 0.5 }, rot = a.rot }
         end
-        local at = compose(poseOf(parent), rel)
-        local e = Vehicles.spawn(key, { x = at.pos[1], y = at.pos[2], z = at.pos[3] }, toEuler(at.rot).z)
+        local pose = poseOf(parent)
+        local at = compose(pose, rel)
+        -- Turned as what it hangs on, by that one's own heading: a heading and
+        -- a rotation's yaw needn't agree in this game.
+        local heading = ENTITY.GetEntityHeading(parent) + toEuler(rel.rot).z
+        Log.info(("spawning %s: parent heading %.3f, yaw %.3f"):format(a.model, ENTITY.GetEntityHeading(parent), toEuler(pose.rot).z))
+        local e = Vehicles.spawn(key, { x = at.pos[1], y = at.pos[2], z = at.pos[3] }, heading)
         made[i] = e
         pcall(fit, e, a.parts)
         if a.link == "fixed" then
@@ -545,7 +578,8 @@ asks.save = function(data)
         return say("Get in the driver's seat of the car to save.", true)
     end
     local ok, err = pcall(function()
-        local rig = readRig(car)
+        local rig, close = readRig(car)
+        pcall(describe, rig, close)
         local keep = {}
         if type(data.include) == "table" then
             for _, h in ipairs(data.include) do
