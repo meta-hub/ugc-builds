@@ -77,11 +77,11 @@ local function boot()
         SetEntityNoCollisionEntity = function(a, b) w.apart = (w.apart or 0) + 1 end,
         SetEntityAsMissionEntity = function() end,
         SetEntityVisible = function(e, on) car(e).visible = on end,
-        ActivatePhysics = function(e) w.woken = e end,
         SetEntityCoordsNoOffset = function(e, p) car(e).pos = { p.x, p.y, p.z } end,
         SetEntityRotation = function(e, r, order) assert(order == 2); car(e).heading = r.z end,
         DeleteEntity = function(e) w.cars[e] = nil; w.deleted[#w.deleted + 1] = e; return 0 end,
     }
+    env.PHYSICS = { ActivatePhysics = function(e) w.woken = e end }
     env.Vehicles = {
         spawn = function(key, pos, heading) return w.add(key, { pos.x, pos.y, pos.z }, heading - SHIFT) end,
         nearby = function() local out = {}; for id in pairs(w.cars) do out[#out + 1] = id end; table.sort(out); return out end,

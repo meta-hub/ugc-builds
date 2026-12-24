@@ -332,7 +332,7 @@ local function spawnAttached(root, attached, fit)
         pcall(VEHICLE.N_0x2CA2B25AA4F2F072, trailer) -- SET_TRAILER_LEGS_RAISED (unnamed in our NativeDB)
         ENTITY.SetEntityRotation(trailer, ENTITY.GetEntityRotation(truck, ORDER), ORDER, false)
         VEHICLE.AttachVehicleToTrailer(truck, trailer, 0.0)
-        ENTITY.ActivatePhysics(trailer)
+        PHYSICS.ActivatePhysics(trailer)
     end
     local function hook(truck, trailer, model)
         local stood = poseOf(trailer)
