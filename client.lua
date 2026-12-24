@@ -133,6 +133,7 @@ local DEEPEST = 3         -- trailers behind trailers
 local HOOK_EVERY = 700    -- ms between tries to hook a trailer on
 local HOOK_FOR = 12000    -- ms before giving up on it
 local REACH = 30          -- metres from the car that a rig can reach
+local SETTLE = 1000       -- ms a spawned trailer is left alone before hooking
 
 local function trailerOf(car)
     local towing, trailer = VEHICLE.GetVehicleTrailerVehicle(car)
@@ -178,21 +179,44 @@ local function readRig(car)
             end
         end
     end
+    -- The game may give one vehicle to scripts as two handles: a close one of
+    -- the same model standing where a rig vehicle stands is that vehicle.
+    local function alias(e)
+        local key, at = ENTITY.GetEntityModel(e), ENTITY.GetEntityCoords(e, true)
+        for _, r in ipairs(rig) do
+            if r.key == key then
+                local p = ENTITY.GetEntityCoords(r.handle, true)
+                if (at.x - p.x) ^ 2 + (at.y - p.y) ^ 2 + (at.z - p.z) ^ 2 < 0.05 then
+                    return r.handle
+                end
+            end
+        end
+    end
+    local same = {}       -- handle -> the rig's handle for it
+    for _, e in ipairs(close) do
+        local of = alias(e)
+        if of then
+            same[e], inRig[e] = of, true
+        end
+    end
     local i = 1
     while i <= #rig do
         local node = rig[i]
         if node.depth < DEEPEST then
             for _, e in ipairs(close) do
-                if not inRig[e] and (ENTITY.GetEntityAttachedTo(e) == node.handle
-                    or ENTITY.IsEntityAttachedToEntity(e, node.handle))
-                then
-                    add(e, i, "fixed")
+                if not inRig[e] then
+                    local to = ENTITY.GetEntityAttachedTo(e)
+                    if to == node.handle or same[to] == node.handle
+                        or ENTITY.IsEntityAttachedToEntity(e, node.handle)
+                    then
+                        add(e, i, "fixed")
+                    end
                 end
             end
         end
         i = i + 1
     end
-    return rig, close
+    return rig, close, same
 end
 
 -- What to save of `rig`: the entries whose handles are in `keep`, each with
@@ -228,20 +252,26 @@ end
 
 -- For ugc.log: the vehicles near the car and what holds each, so a bike that
 -- isn't saved with its trailer can be told apart from one that isn't held.
-local function describe(rig, close)
+local function describe(rig, close, same)
     local names = {}
     for i, e in ipairs(rig) do
         names[e.handle] = ("#%d"):format(i)
     end
+    local car = ENTITY.GetEntityCoords(rig[1].handle, true)
+    local function where(e)
+        local at = ENTITY.GetEntityCoords(e, true)
+        return ("%.1f m"):format(math.sqrt((at.x - car.x) ^ 2 + (at.y - car.y) ^ 2 + (at.z - car.z) ^ 2))
+    end
     local lines = {}
     for i, e in ipairs(rig) do
-        lines[#lines + 1] = ("#%d %s %s on #%s"):format(i, keyText(e.key), e.link or "car", tostring(e.on))
+        lines[#lines + 1] = ("#%d h%d %s %s on #%s at %s"):format(i, e.handle, keyText(e.key), e.link or "car", tostring(e.on), where(e.handle))
     end
     for _, e in ipairs(close) do
         if not names[e] then
             local to = ENTITY.GetEntityAttachedTo(e)
-            lines[#lines + 1] = ("near %s attached=%s to=%s"):format(
-                keyText(ENTITY.GetEntityModel(e)), tostring(ENTITY.IsEntityAttached(e)), names[to] or tostring(to))
+            local toName = names[to] or (same[to] and names[same[to]] .. "'") or ("h" .. tostring(to))
+            lines[#lines + 1] = ("near h%d %s at %s attached=%s to=%s%s"):format(e, keyText(ENTITY.GetEntityModel(e)),
+                where(e), tostring(ENTITY.IsEntityAttached(e)), toName, same[e] and (" (is " .. names[same[e]] .. ")") or "")
         end
     end
     Log.info("saving a rig: " .. table.concat(lines, "; "))
@@ -283,16 +313,32 @@ local function spawnAttached(root, attached, fit)
             ENTITY.SetEntityNoCollisionEntity(parent, e, false)
         end
     end
-    -- Hooks the trailers on, front first, trying again until each holds.
+    -- Hooks the trailers on, front first. Each is left to settle first, and
+    -- the game may hook it on itself meanwhile; then it is asked to, and
+    -- asked again only while it hasn't.
+    local function bend(truck, trailer)
+        return math.deg(toEuler(relative(poseOf(truck), poseOf(trailer)).rot).z)
+    end
     for i, a in ipairs(attached) do
         if a.link == "tow" and made[i] then
             local truck, trailer = made[a.on], made[i]
+            local before = bend(truck, trailer)
             local waited = 0
+            while trailerOf(truck) ~= trailer and waited < SETTLE do
+                Thread.sleep(100)
+                waited = waited + 100
+            end
+            local byGame = trailerOf(truck) == trailer
+            local tries = 0
             while trailerOf(truck) ~= trailer and waited < HOOK_FOR do
                 VEHICLE.AttachVehicleToTrailer(truck, trailer, 10.0)
+                tries = tries + 1
                 Thread.sleep(HOOK_EVERY)
                 waited = waited + HOOK_EVERY
             end
+            Thread.sleep(500)
+            Log.info(("hooking %s: bend %.1f deg before, %.1f after; hooked by the game %s, asked %d times"):format(
+                a.model, before, bend(truck, trailer), tostring(byGame), tries))
             if trailerOf(truck) ~= trailer then
                 Log.warn("a trailer wouldn't hook on")
             end
@@ -578,8 +624,11 @@ asks.save = function(data)
         return say("Get in the driver's seat of the car to save.", true)
     end
     local ok, err = pcall(function()
-        local rig, close = readRig(car)
-        pcall(describe, rig, close)
+        local rig, close, same = readRig(car)
+        local shown, why = pcall(describe, rig, close, same)
+        if not shown then
+            Log.warn("describing the rig: " .. tostring(why))
+        end
         local keep = {}
         if type(data.include) == "table" then
             for _, h in ipairs(data.include) do
