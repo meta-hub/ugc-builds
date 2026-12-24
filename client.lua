@@ -142,6 +142,18 @@ local function trailerOf(car)
     end
 end
 
+-- `e` stands on `trailer`'s deck, held by nothing: a bike that stopped short
+-- of its slot, or one let go with E. Nobody is on it.
+local DECK = { side = 1.8, length = 5.0, low = 0.2, high = 3.0 }
+
+local function resting(e, trailer)
+    if VEHICLE.GetPedInVehicleSeat(e, DRIVER) ~= 0 then
+        return false
+    end
+    local p = relative(poseOf(trailer), poseOf(e)).pos
+    return math.abs(p[1]) < DECK.side and math.abs(p[2]) < DECK.length and p[3] > DECK.low and p[3] < DECK.high
+end
+
 local function readRig(car)
     local rig = { { handle = car, key = ENTITY.GetEntityModel(car), depth = 0 } }
     local inRig = { [car] = true }
@@ -208,6 +220,7 @@ local function readRig(car)
                     local to = ENTITY.GetEntityAttachedTo(e)
                     if to == node.handle or same[to] == node.handle
                         or ENTITY.IsEntityAttachedToEntity(e, node.handle)
+                        or (node.link == "tow" and to == 0 and resting(e, node.handle))
                     then
                         add(e, i, "fixed")
                     end

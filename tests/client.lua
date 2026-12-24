@@ -123,6 +123,11 @@ local function rig(w)
         bikes[i] = b
     end
     local loose = w.add(0xD4, { 300, 300, 0 }, 0, {}) -- not on anything
+    -- A third bike resting on the deck, held by nothing.
+    local tp = w.cars[trailer].pos
+    local resting = w.add(0xC3, { tp[1], tp[2], tp[3] + 0.7 }, w.cars[trailer].heading, { 50 })
+    -- And a car parked beside the trailer, which isn't on it.
+    w.add(0xE5, { tp[1] + 3 * math.cos(w.cars[trailer].heading), tp[2] + 3 * math.sin(w.cars[trailer].heading), tp[3] + 0.5 }, 0, {})
     w.seat = truck
     return truck, trailer, bikes, loose
 end
@@ -136,7 +141,8 @@ local sent = w.toServer[#w.toServer]
 check(sent and sent.name == "builds:save", "save asks the server")
 local name, model, parts, attached, towed = table.unpack(sent.args)
 check(name == "Dirt run" and model == "0x00000000000000A1" and #parts == 3 and towed == false, "the truck is the build")
-check(#attached == 3, "the trailer and both bikes go with it, not the loose one")
+check(#attached == 4, "the trailer, both bikes and one resting on the deck go with it; not the loose one or the one beside")
+check(attached[4].link == "fixed" and attached[4].on == 1 and near(attached[4].offset[3], 0.7) and attached[4].parts[1] == 50, "the resting bike is fixed where it stands")
 local t = attached[1]
 check(t.link == "tow" and t.on == 0 and t.rot == nil, "the trailer is towed by the truck")
 check(near(math.sqrt(t.offset[1] ^ 2 + t.offset[2] ^ 2), 4.744) and near(t.offset[3], -0.2), "where it hangs, from the truck's frame")
@@ -162,7 +168,7 @@ check(#w.toServer == before, "nothing to save without what it hangs on")
 w.reopen()
 local hereMsg
 for _, m in ipairs(w.ui) do if m.type == "here" then hereMsg = m.here end end
-check(hereMsg and #hereMsg.rig == 4 and hereMsg.rig[2].role == "trailer" and hereMsg.rig[3].role == "cargo" and hereMsg.rig[3].on == 2, "the save bar lists the rig")
+check(hereMsg and #hereMsg.rig == 5 and hereMsg.rig[2].role == "trailer" and hereMsg.rig[3].role == "cargo" and hereMsg.rig[3].on == 2, "the save bar lists the rig")
 
 -- Spawning ------------------------------------------------------------------
 
