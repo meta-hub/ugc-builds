@@ -1,3 +1,5 @@
+dependencies = ["vehicles"] # client.lua loads @vehicles/names.lua
+
 dependencies = ["vehicles"]
 
 [resource]
