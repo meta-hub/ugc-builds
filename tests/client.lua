@@ -87,6 +87,13 @@ local function boot()
         nearby = function() local out = {}; for id in pairs(w.cars) do out[#out + 1] = id end; table.sort(out); return out end,
         parts = function(e) return table.move(car(e).parts, 1, #car(e).parts, 1, {}) end,
         addPart = function(e, p)
+            -- What was there as each car got its first part.
+            w.firstPart = w.firstPart or {}
+            if not w.firstPart[e] then
+                local hooked = false
+                for _, t in pairs(w.trailers or {}) do hooked = true end
+                w.firstPart[e] = { on = car(e).on, hooked = hooked }
+            end
             -- A part can take another off as it goes on, as a panel brings its own paint.
             local gone = w.knocks and w.knocks[p]
             if gone then env.Vehicles.removePart(e, gone) end
@@ -232,6 +239,8 @@ check(w.cars[b1].on == tl and near(w.cars[b1].offset[1], SLOT[1]) and near(w.car
 check(w.cars[b2].on == tl and near(w.cars[b2].offset[1], -SLOT[1]), "the other at the other")
 check(w.apart == nil, "no lasting no-collision pair, so a bike let go stands on the deck")
 check(#w.cars[b1].parts == 1 and w.cars[b1].parts[1] == 41 and w.cars[tl].parts[1] == 9, "each gets its parts")
+check(w.firstPart[tr].hooked == false and w.firstPart[tl].hooked == false, "car and trailer dressed before the hook (the towbar is a part)")
+check(w.firstPart[b1].on == tl and w.firstPart[b2].on == tl, "a bike gets its parts once strapped on, not hanging in the air")
 
 -- Parts that knock each other off still all end up on: 2 takes 1 off as
 -- it goes on, so fitting goes round again.

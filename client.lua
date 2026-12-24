@@ -315,10 +315,6 @@ local function spawnAttached(root, attached, fit)
         local heading = ENTITY.GetEntityHeading(parent) + toEuler(rel.rot).z
         local e = Vehicles.spawn(key, { x = at.pos[1], y = at.pos[2], z = at.pos[3] }, heading)
         made[i] = e
-        local fitted, err = pcall(fit, e, a.parts, a.model)
-        if not fitted then
-            Log.warn(("fitting %s: %s"):format(a.model, tostring(err)))
-        end
         return e, parent
     end
 
@@ -374,11 +370,20 @@ local function spawnAttached(root, attached, fit)
         end
     end
 
-    -- Trailers first, each hooked before what rides on it is made.
+    local function dress(i, a)
+        local fitted, err = pcall(fit, made[i], a.parts, a.model)
+        if not fitted then
+            Log.warn(("fitting %s: %s"):format(a.model, tostring(err)))
+        end
+    end
+
+    -- Trailers first, each dressed and then hooked (its hitch may be a part,
+    -- as the car's towbar is) before what rides on it is made.
     for i, a in ipairs(attached) do
         if a.link == "tow" then
             local trailer, truck = spawnOne(i, a)
             if trailer then
+                dress(i, a)
                 hook(truck, trailer, a.model)
             end
         end
@@ -396,6 +401,13 @@ local function spawnAttached(root, attached, fit)
                 -- lasting no-collision pair outlives it and the bike falls
                 -- through the deck once it is let go.
             end
+        end
+    end
+    -- What is fixed gets its parts once strapped on: the game takes a tick
+    -- or so a part, and it shouldn't hang in the air meanwhile.
+    for i, a in ipairs(attached) do
+        if a.link == "fixed" and made[i] then
+            dress(i, a)
         end
     end
     local list = {}
@@ -656,6 +668,7 @@ Events.on("builds:spawn", function(_, build)
     removeLast(car)
     last = { car }
 
+    -- The car's parts before anything is hooked on: its towbar is one.
     local fitted, err = 0, nil
     ok, err = pcall(function()
         fitted = fit(car, build.parts, build.model)
