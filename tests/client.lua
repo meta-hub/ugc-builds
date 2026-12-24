@@ -45,7 +45,11 @@ local function boot()
         AttachVehicleToTrailer = function(truck, trailer, radius)
             assert(radius == 10.0)
             w.hookTries = w.hookTries + 1
-            if w.hookTries >= 2 then w.trailers[truck] = trailer end -- the second try holds
+            if w.hookTries >= 2 then
+                -- The second try holds, and leaves it at right angles, as the game does.
+                w.trailers[truck] = trailer
+                w.cars[trailer].heading = w.cars[trailer].heading + math.pi / 2
+            end
         end,
     }
     env.ENTITY = {
@@ -70,6 +74,8 @@ local function boot()
         end,
         SetEntityNoCollisionEntity = function(a, b) w.apart = (w.apart or 0) + 1 end,
         SetEntityAsMissionEntity = function() end,
+        SetEntityCoordsNoOffset = function(e, p) car(e).pos = { p.x, p.y, p.z } end,
+        SetEntityRotation = function(e, r, order) assert(order == 2); car(e).heading = r.z end,
         DeleteEntity = function(e) w.cars[e] = nil; w.deleted[#w.deleted + 1] = e; return 0 end,
     }
     env.Vehicles = {

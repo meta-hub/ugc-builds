@@ -134,6 +134,7 @@ local HOOK_EVERY = 700    -- ms between tries to hook a trailer on
 local HOOK_FOR = 12000    -- ms before giving up on it
 local REACH = 30          -- metres from the car that a rig can reach
 local SETTLE = 1000       -- ms a spawned trailer is left alone before hooking
+local STRAIGHT = 5        -- degrees of bend a hooked trailer is left with
 
 local function trailerOf(car)
     local towing, trailer = VEHICLE.GetVehicleTrailerVehicle(car)
@@ -332,9 +333,22 @@ local function spawnAttached(root, attached, fit)
     local function bend(truck, trailer)
         return math.deg(toEuler(relative(poseOf(truck), poseOf(trailer)).rot).z)
     end
+    -- The game's hook leaves a trailer at right angles to its truck (driving
+    -- would swing it into line): it goes back where it stood, hooked.
+    local function straighten(truck, trailer, pose)
+        local tries = 0
+        while math.abs(bend(truck, trailer)) > STRAIGHT and tries < 5 and trailerOf(truck) == trailer do
+            ENTITY.SetEntityCoordsNoOffset(trailer, { x = pose.pos[1], y = pose.pos[2], z = pose.pos[3] }, false, false, false, -1.0)
+            ENTITY.SetEntityRotation(trailer, toEuler(pose.rot), ORDER, true)
+            tries = tries + 1
+            Thread.sleep(300)
+        end
+        return tries
+    end
     for i, a in ipairs(attached) do
         if a.link == "tow" and made[i] then
             local truck, trailer = made[a.on], made[i]
+            local stood = poseOf(trailer)
             local before = bend(truck, trailer)
             local waited = 0
             while trailerOf(truck) ~= trailer and waited < SETTLE do
@@ -350,8 +364,10 @@ local function spawnAttached(root, attached, fit)
                 waited = waited + HOOK_EVERY
             end
             Thread.sleep(500)
-            Log.info(("hooking %s: bend %.1f deg before, %.1f after; hooked by the game %s, asked %d times"):format(
-                a.model, before, bend(truck, trailer), tostring(byGame), tries))
+            local hooked = bend(truck, trailer)
+            local put = straighten(truck, trailer, stood)
+            Log.info(("hooking %s: bend %.1f deg before, %.1f hooked, %.1f after %d straightenings; hooked by the game %s, asked %d times, still hooked %s"):format(
+                a.model, before, hooked, bend(truck, trailer), put, tostring(byGame), tries, tostring(trailerOf(truck) == trailer)))
             if trailerOf(truck) ~= trailer then
                 Log.warn("a trailer wouldn't hook on")
             end
