@@ -17,7 +17,9 @@ local function boot()
 
     local function car(id) return w.cars[id] or error("no car " .. tostring(id)) end
     local function at(id)
+        if id == PED then return w.pedAt end
         local c = car(id)
+        if c.on == PED then return w.pedAt end
         if c.on then
             local p = at(c.on)
             local h = w.cars[c.on].heading
@@ -267,6 +269,43 @@ table.sort(made)
 w.cars[made[3]].on, w.cars[made[3]].driver = nil, 77
 w.spawn({ name = "Car", model = "0xAA", parts = {}, attached = {} })
 check(w.cars[made[3]] ~= nil and #w.deleted == 3, "a bike somebody rides stays")
+
+-- And one somebody has taken away: carried on a shoulder, or strapped on
+-- another car.
+w = boot()
+w.pedAt, w.pedHeading = { 0, 0, 0 }, 0
+w.spawn(build)
+made = {}
+for id in pairs(w.cars) do made[#made + 1] = id end
+table.sort(made)
+local other = w.add(0xE5, { 50, 50, 0 }, 0, {})
+w.cars[made[3]].on = PED
+w.cars[made[4]].on = other
+w.spawn({ name = "Car", model = "0xAA", parts = {}, attached = {} })
+check(w.cars[made[3]] ~= nil and w.cars[made[4]] ~= nil and #w.deleted == 2, "what is fixed to something outside the rig stays")
+
+-- A kayak on the car's own roof rack goes with it and comes back on the roof.
+w = boot()
+w.pedAt, w.pedHeading = { 0, 0, 0 }, 0
+local roofCar = w.add(0xA1, { 10, 20, 1 }, 0, { 1 })
+local ROOF = { 0.4, -0.3, 1.1 }
+local kayak = w.add(0xF6, nil, 0, { 7 })
+w.cars[kayak].on, w.cars[kayak].offset, w.cars[kayak].turn = roofCar, ROOF, math.pi / 2
+w.seat = roofCar
+w.ask({ ask = "save", name = "Paddle" })
+local sent = w.toServer[#w.toServer]
+check(sent and sent.name == "builds:save", "a car with a kayak on its roof saves")
+local roofAttached = sent and sent.args[4]
+check(roofAttached and #roofAttached == 1 and roofAttached[1].on == 0 and roofAttached[1].link == "fixed", "the kayak is fixed on the car")
+check(roofAttached and near(roofAttached[1].offset[3], ROOF[3]) and roofAttached[1].parts[1] == 7, "where it sits on the roof, with its parts")
+w.seat = nil
+w.spawn({ name = "Paddle", model = "0xA1", parts = { 1 }, attached = roofAttached })
+local newKayak
+for id, c in pairs(w.cars) do
+    if c.key == 0xF6 and id ~= kayak then newKayak = id end
+end
+check(newKayak and w.cars[newKayak].on == w.seat and near(w.cars[newKayak].offset[1], ROOF[1])
+    and near(w.cars[newKayak].offset[3], ROOF[3]), "spawning fixes it back on the new car's roof")
 
 -- A trailer set on its own isn't sat in.
 w = boot()

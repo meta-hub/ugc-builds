@@ -542,7 +542,8 @@ end
 
 -- Removes what was spawned here before: the whole rig, unless somebody else
 -- drives its first vehicle (then it is theirs to keep), and of the rest
--- whatever nobody else rides.
+-- whatever nobody else rides or has taken away: a kayak on somebody's
+-- shoulder or strapped on another car is fixed to something not in the rig.
 local function removeLast(keep)
     local old = last
     last = {}
@@ -554,9 +555,17 @@ local function removeLast(keep)
         if ENTITY.DoesEntityExist(root) and theirs(root) then
             return
         end
+        local inOld = {}
+        for _, e in ipairs(old) do
+            inOld[e] = true
+        end
+        local function takenAway(e)
+            local to = ENTITY.GetEntityAttachedTo(e)
+            return to ~= 0 and not inOld[to]
+        end
         for i = #old, 1, -1 do
             local e = old[i]
-            if ENTITY.DoesEntityExist(e) and not theirs(e) then
+            if ENTITY.DoesEntityExist(e) and not theirs(e) and not takenAway(e) then
                 if ENTITY.IsEntityAttached(e) then
                     ENTITY.DetachEntity(e, true, true)
                 end

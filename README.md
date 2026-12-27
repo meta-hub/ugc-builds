@@ -17,11 +17,15 @@ them, and spawn a copy with themselves at the wheel.
 
 **Trailer sets.** A build also keeps what the car tows and what is strapped
 on: a trailer (and trailers behind it, 3 deep), bikes on a trailer's slots,
-a car on a car trailer, up to 8 vehicles in all. The save bar has a tick box
+a car on a car trailer, a kayak on the car's roof rack (the Kayaks mod), up to 8 vehicles in all. The save bar has a tick box
 for each, so a set can be saved without some of them, or without the car
 (the trailer then spawns on its own, ready to hook on). Spawning puts the
 trailer straight behind the car and hooks it on, and fixes each vehicle where
 it was. Each attached vehicle is a record of its own (`build_<id>_<n>`).
+
+Spawning another build removes the last one, but not what was taken away
+from it: a vehicle somebody drives, or one fixed to something outside the
+set, such as a kayak on a player's shoulder or loaded on another car.
 
 Spawned sets are shared by gta6-ugc-mp's attachment sync, as hand-made ones
 are. A vehicle a resource fixes has no E prompt, so core lets go of it when
